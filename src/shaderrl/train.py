@@ -1,3 +1,5 @@
+import json
+import sys
 import time
 
 import torch
@@ -6,8 +8,16 @@ from peft import LoraConfig
 from trl.trainer.grpo_config import GRPOConfig
 from trl.trainer.grpo_trainer import GRPOTrainer
 
+from shaderrl.checkpoints import find_checkpoints
 from shaderrl.render import render_svg
 from shaderrl.reward import embed_images, score_images
+
+# How checkpoint rewards are computed. Can also be given on the command line.
+#   none     final reward only (the baseline)
+#   single   every checkpoint rendered and scored by itself
+#   batched  all checkpoints of a step rendered, then scored together
+#   both     single and batched on the same answers, to compare their scores
+CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
@@ -48,6 +58,36 @@ for name in names:
 dataset = Dataset.from_dict({"prompt": prompts * 50, "name": names * 50})
 
 
+def score_checkpoints_single(svgs, targets):
+    render_time = 0.0
+    score_time = 0.0
+    scores = []
+    for svg, target in zip(svgs, targets):
+        start = time.perf_counter()
+        image = render_svg(svg, IMAGE_SIZE)
+        render_time += time.perf_counter() - start
+
+        start = time.perf_counter()
+        scores += score_images([image], target[None])  # [None] makes it a batch of one
+        torch.cuda.synchronize()
+        score_time += time.perf_counter() - start
+    return scores, render_time, score_time
+
+
+def score_checkpoints_batched(svgs, targets):
+    if len(svgs) == 0:
+        return [], 0.0, 0.0
+    start = time.perf_counter()
+    images = [render_svg(svg, IMAGE_SIZE) for svg in svgs]
+    render_time = time.perf_counter() - start
+
+    start = time.perf_counter()
+    scores = score_images(images, torch.stack(targets))
+    torch.cuda.synchronize()
+    score_time = time.perf_counter() - start
+    return scores, render_time, score_time
+
+
 def render_reward(completions, name, **kwargs):
     start = time.perf_counter()
     images = []
@@ -67,11 +107,37 @@ def render_reward(completions, name, **kwargs):
         log_metric("time/render", render_time)
         log_metric("time/score", score_time)
         log_metric("render_failed", failed / len(images))
+
+    if CHECKPOINTS == "none":
+        return scores
+
+    # Checkpoint scores are only measured here. The trainer still gets
+    # the final scores and nothing else.
+    svgs = []
+    targets = []
+    for c, n in zip(completions, name):
+        for _, svg in find_checkpoints(c[0]["content"]):
+            svgs.append(svg)
+            targets.append(target_embeds[n])
+
+    if CHECKPOINTS == "single":
+        ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_single(svgs, targets)
+    else:
+        ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_batched(svgs, targets)
+
+    if log_metric is not None:
+        log_metric("time/ckpt_render", ckpt_render)
+        log_metric("time/ckpt_score", ckpt_score)
+        log_metric("checkpoints", len(svgs))
+        if CHECKPOINTS == "both":
+            single_scores, _, _ = score_checkpoints_single(svgs, targets)
+            diffs = [abs(a - b) for a, b in zip(single_scores, ckpt_scores)]
+            log_metric("ckpt_max_diff", max(diffs, default=0.0))
     return scores
 
 
 args = GRPOConfig(
-    output_dir="runs/final_only",
+    output_dir=f"runs/{CHECKPOINTS}",
     per_device_train_batch_size=8,
     num_generations=8,  # 8 answers per prompt
     max_completion_length=256,
@@ -90,3 +156,8 @@ trainer = GRPOTrainer(
     peft_config=LoraConfig(r=16, lora_alpha=32, task_type="CAUSAL_LM"),
 )
 trainer.train()
+
+# One line per step: TRL's own numbers plus everything from log_metric.
+with open(f"results/train_{CHECKPOINTS}.jsonl", "w") as f:
+    for row in trainer.state.log_history:
+        f.write(json.dumps(row) + "\n")
