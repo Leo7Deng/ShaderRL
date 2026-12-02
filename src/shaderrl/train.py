@@ -6,10 +6,12 @@ import time
 import torch
 from datasets import Dataset
 from peft import LoraConfig
+from PIL import Image
 from trl.trainer.grpo_config import GRPOConfig
 from trl.trainer.grpo_trainer import GRPOTrainer
 
 from shaderrl.checkpoints import find_checkpoints
+from shaderrl.credit import CheckpointGRPOTrainer
 from shaderrl.render import render_svg
 from shaderrl.reward import embed_images, score_images
 
@@ -19,6 +21,13 @@ from shaderrl.reward import embed_images, score_images
 #   batched  all checkpoints of a step rendered, then scored together
 #   both     single and batched on the same answers, to compare their scores
 CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
+
+# Add "credit" on the command line to also learn from the checkpoint scores:
+# each part of an answer is credited with how much it improved the picture.
+# Without it the checkpoint scores are only measured.
+PART_CREDIT = "credit" in sys.argv[2:]
+if PART_CREDIT and CHECKPOINTS == "none":
+    sys.exit("credit needs checkpoint scores, use single or batched")
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
@@ -61,6 +70,13 @@ all_embeds = embed_images(target_images)
 target_embeds = {}
 for i in range(len(names)):
     target_embeds[names[i]] = all_embeds[i]
+
+# What an empty picture scores against each target. The first part of an
+# answer is credited with its improvement over this.
+blank = Image.new("RGB", (IMAGE_SIZE, IMAGE_SIZE), "white")
+blank_scores = {}
+for n, s in zip(names, score_images([blank] * len(names), all_embeds)):
+    blank_scores[n] = s
 
 prompts = []
 for name in names:
@@ -127,10 +143,12 @@ def render_reward(completions, name, **kwargs):
     # the final scores and nothing else.
     svgs = []
     targets = []
-    for c, n in zip(completions, name):
+    owners = []  # which answer each checkpoint came from
+    for i, (c, n) in enumerate(zip(completions, name)):
         for _, svg in find_checkpoints(c[0]["content"]):
             svgs.append(svg)
             targets.append(target_embeds[n])
+            owners.append(i)
 
     if CHECKPOINTS == "single":
         ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_single(svgs, targets)
@@ -145,11 +163,20 @@ def render_reward(completions, name, **kwargs):
             single_scores, _, _ = score_checkpoints_single(svgs, targets)
             diffs = [abs(a - b) for a, b in zip(single_scores, ckpt_scores)]
             log_metric("ckpt_max_diff", max(diffs, default=0.0))
+
+    if PART_CREDIT:
+        # Hand the scores to the trainer, which turns them into per-token credit.
+        answer_scores = [(scores[i], blank_scores[name[i]], []) for i in range(len(completions))]
+        for i, s in zip(owners, ckpt_scores):
+            answer_scores[i][2].append(s)
+        trainer.answer_scores = answer_scores
     return scores
 
 
+RUN_NAME = CHECKPOINTS + ("_credit" if PART_CREDIT else "")
+
 args = GRPOConfig(
-    output_dir=f"runs/{CHECKPOINTS}",
+    output_dir=f"runs/{RUN_NAME}",
     per_device_train_batch_size=8,
     num_generations=8,  # 8 answers per prompt
     max_completion_length=256,
@@ -160,7 +187,8 @@ args = GRPOConfig(
     report_to="none",
 )
 
-trainer = GRPOTrainer(
+trainer_class = CheckpointGRPOTrainer if PART_CREDIT else GRPOTrainer
+trainer = trainer_class(
     model="Qwen/Qwen2.5-0.5B-Instruct",
     reward_funcs=render_reward,
     args=args,
@@ -170,6 +198,6 @@ trainer = GRPOTrainer(
 trainer.train()
 
 # One line per step: TRL's own numbers plus everything from log_metric.
-with open(f"results/train_{CHECKPOINTS}.jsonl", "w") as f:
+with open(f"results/train_{RUN_NAME}.jsonl", "w") as f:
     for row in trainer.state.log_history:
         f.write(json.dumps(row) + "\n")

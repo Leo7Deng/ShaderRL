@@ -23,3 +23,8 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.basedpyright]
+# "standard" turns off the warnings about untyped libraries (torch, TRL).
+typeCheckingMode = "standard"
+exclude = [".venv", "models", "runs", "src/shaderrl/models", "src/shaderrl/runs"]
