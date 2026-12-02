@@ -13,7 +13,7 @@ from trl.trainer.grpo_trainer import GRPOTrainer
 
 from shaderrl.intermediate import find_intermediate_renders
 from shaderrl.credit import IntermediateGRPOTrainer
-from shaderrl.render import render_svg
+from shaderrl.render import render_many, render_svg
 from shaderrl.reward import embed_images, score_images
 from shaderrl.rollout import make_rollout
 
@@ -122,7 +122,7 @@ def score_intermediate_single(svgs, targets):
     scores = []
     for svg, target in zip(svgs, targets):
         start = time.perf_counter()
-        image = render_svg(svg, IMAGE_SIZE)
+        image = render_many([svg], IMAGE_SIZE)[0]
         render_time += time.perf_counter() - start
 
         start = time.perf_counter()
@@ -136,7 +136,7 @@ def score_intermediate_batched(svgs, targets):
     if len(svgs) == 0:
         return [], 0.0, 0.0
     start = time.perf_counter()
-    images = [render_svg(svg, IMAGE_SIZE) for svg in svgs]
+    images = render_many(svgs, IMAGE_SIZE)
     render_time = time.perf_counter() - start
 
     start = time.perf_counter()
@@ -154,9 +154,7 @@ def score_stream_batch(svgs, targets):
 
 def render_reward(completions, name, **kwargs):
     start = time.perf_counter()
-    images = []
-    for c in completions:
-        images.append(render_svg(c[0]["content"], IMAGE_SIZE))
+    images = render_many([c[0]["content"] for c in completions], IMAGE_SIZE)
     render_time = time.perf_counter() - start
 
     start = time.perf_counter()
