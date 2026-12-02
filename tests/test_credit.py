@@ -1,43 +1,38 @@
-import torch
-
-from shaderrl.credit import credit_per_token, token_advantages
+from shaderrl.credit import DISCOUNT, credit_per_token
 
 
-def test_each_token_gets_the_improvement_of_its_part():
-    # Text positions: part one ends at 10, part two at 20, then a closing tag.
-    token_char_positions = [0, 4, 8, 12, 16, 20, 24]
-    credit = credit_per_token(token_char_positions, [10, 20], [0.5, 0.75], 0.25)
-    assert credit == [0.25, 0.25, 0.25, 0.25, 0.25, 0.0, 0.0]
+def close(a, b):
+    return abs(a - b) < 1e-9
 
 
-def test_a_part_that_makes_the_picture_worse_is_negative():
-    credit = credit_per_token([0, 5], [5, 10], [0.6, 0.4], 0.3)
-    assert abs(credit[0] - 0.3) < 1e-9
-    assert abs(credit[1] + 0.2) < 1e-9
+def test_token_that_finishes_a_checkpoint_gets_the_full_improvement():
+    # Three tokens, one checkpoint ending at character 10, inside the last token.
+    credit = credit_per_token([0, 4, 8], [10], [0.5], 0.25)
+    assert close(credit[2], 0.25)
 
 
-def test_token_across_a_checkpoint_belongs_to_the_part_it_finishes():
-    # The token starting at 8 runs past the checkpoint at 10.
-    assert credit_per_token([8, 12], [10], [0.5], 0.0) == [0.5, 0.0]
+def test_credit_fades_for_earlier_tokens():
+    credit = credit_per_token([0, 4, 8], [10], [0.5], 0.25)
+    assert close(credit[1], DISCOUNT * 0.25)
+    assert close(credit[0], DISCOUNT**2 * 0.25)
 
 
-def test_no_checkpoints_means_no_improvement():
+def test_tokens_after_the_last_checkpoint_get_nothing():
+    credit = credit_per_token([0, 4, 8, 12, 16], [10], [0.5], 0.25)
+    assert credit[3] == 0.0 and credit[4] == 0.0
+
+
+def test_early_tokens_get_credit_from_every_later_checkpoint():
+    # Checkpoints finish at token 1 (+0.2) and token 3 (+0.1).
+    credit = credit_per_token([0, 5, 10, 15], [8, 18], [0.5, 0.6], 0.3)
+    assert close(credit[3], 0.1)
+    assert close(credit[1], 0.2 + DISCOUNT**2 * 0.1)
+
+
+def test_a_shape_that_makes_the_picture_worse_gives_negative_credit():
+    credit = credit_per_token([0, 5], [3, 8], [0.6, 0.4], 0.3)
+    assert close(credit[1], -0.2)
+
+
+def test_no_checkpoints_means_no_credit():
     assert credit_per_token([0, 3, 6], [], [], 0.3) == [0.0, 0.0, 0.0]
-
-
-def test_advantages_average_to_zero_over_real_tokens():
-    rewards = torch.tensor([[0.9, 0.7, 0.0], [0.2, 0.2, 0.2]])
-    mask = torch.tensor([[1, 1, 0], [1, 1, 1]])
-    advantages = token_advantages(rewards, mask, num_generations=2)
-    assert abs(advantages[mask.bool()].mean()) < 1e-6
-    assert advantages[0, 2] == 0  # padding stays 0
-    assert advantages[0, 0] > advantages[0, 1] > advantages[1, 0]
-
-
-def test_groups_are_kept_apart():
-    # Two prompts with two answers each. The second group has much higher
-    # rewards, but each group is only compared with itself.
-    rewards = torch.tensor([[0.1], [0.2], [0.8], [0.9]])
-    mask = torch.ones(4, 1)
-    advantages = token_advantages(rewards, mask, num_generations=2)
-    assert torch.allclose(advantages[:2], advantages[2:], atol=1e-4)

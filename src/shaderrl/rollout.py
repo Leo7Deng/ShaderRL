@@ -7,10 +7,8 @@ import requests
 from shaderrl import reward_service
 from shaderrl.checkpoints import find_checkpoints
 
-SERVER = "http://localhost:8000"
 
-
-def stream_answer(answer, prompt_ids, target, trainer, outputs):
+def stream_answer(answer, prompt_ids, target, trainer, port, outputs):
     """Generate one answer, reading tokens as the server produces them.
 
     Every time a new shape is finished, its partial SVG goes to the reward
@@ -30,7 +28,7 @@ def stream_answer(answer, prompt_ids, target, trainer, outputs):
             "output_kind": 1,  # each message holds only the new tokens
         },
     }
-    response = requests.post(f"{SERVER}/inference/v1/generate", json=body, stream=True)
+    response = requests.post(f"http://localhost:{port}/inference/v1/generate", json=body, stream=True)
     response.raise_for_status()
 
     tokens = []
@@ -55,11 +53,12 @@ def stream_answer(answer, prompt_ids, target, trainer, outputs):
     outputs[answer] = (tokens, logprobs)
 
 
-def make_rollout(score_batch, targets):
+def make_rollout(score_batch, targets, port):
     """Build the function TRL calls to generate answers (its rollout_func hook).
 
     score_batch  scores a list of partial SVGs against a list of targets
     targets      the target for each prompt, looked up by the prompt text
+    port         where the vLLM server listens
     """
 
     def rollout(prompts, trainer):
@@ -74,7 +73,7 @@ def make_rollout(score_batch, targets):
         for answer in range(len(prompts)):
             target = targets[prompts[answer][-1]["content"]]
             thread = threading.Thread(
-                target=stream_answer, args=(answer, prompt_ids[answer], target, trainer, outputs)
+                target=stream_answer, args=(answer, prompt_ids[answer], target, trainer, port, outputs)
             )
             thread.start()
             threads.append(thread)

@@ -42,13 +42,25 @@ USE_VLLM = "vllm" in sys.argv[2:] or CHECKPOINTS == "streamed"
 # generation and log the largest difference. Costs time, so not for timing runs.
 STREAM_CHECK = "check" in sys.argv[2:]
 
-# The vLLM server must be started with the same model.
-MODEL = os.environ.get("SHADERRL_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
+
+
+def setting(name, default):
+    # Read a setting from the environment, for example SHADERRL_SEED=2.
+    return type(default)(os.environ.get("SHADERRL_" + name, default))
+
+
+MODEL = setting("MODEL", "Qwen/Qwen2.5-0.5B-Instruct")  # the vLLM server must serve the same model
+PORT = setting("PORT", 8000)  # where the vLLM server listens
+SEED = setting("SEED", 42)
+SHAPES_PER_SCENE = setting("SHAPES", 3)
+PROMPTS_PER_STEP = setting("PROMPTS", 1)
+ANSWERS_PER_PROMPT = setting("ANSWERS", 8)
+MAX_TOKENS = setting("TOKENS", 256)
+NUM_STEPS = setting("STEPS", 100)
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
 SHAPES = ["circle", "square", "triangle"]
-SHAPES_PER_SCENE = 3
 NUM_SCENES = 12
 
 
@@ -204,36 +216,37 @@ def render_reward(completions, name, **kwargs):
 
     if PART_CREDIT:
         # Hand the scores to the trainer, which turns them into per-token credit.
-        trainer.answer_scores = [
-            (scores[i], blank_scores[name[i]], per_answer[i]) for i in range(len(completions))
-        ]
+        trainer.answer_scores = [(blank_scores[name[i]], per_answer[i]) for i in range(len(completions))]
     return scores
 
 
 RUN_NAME = CHECKPOINTS
-if "SHADERRL_MODEL" in os.environ:
-    RUN_NAME = MODEL.split("/")[-1] + "_" + RUN_NAME
 for flag in sys.argv[2:]:
     RUN_NAME += "_" + flag
+# SHADERRL_NAME=big gives results/train_big_<run>.jsonl, to keep experiments apart.
+if "SHADERRL_NAME" in os.environ:
+    RUN_NAME = os.environ["SHADERRL_NAME"] + "_" + RUN_NAME
 
 args = GRPOConfig(
     output_dir=f"runs/{RUN_NAME}",
-    per_device_train_batch_size=8,
-    num_generations=8,  # 8 answers per prompt
-    max_completion_length=256,
-    max_steps=100,
+    per_device_train_batch_size=PROMPTS_PER_STEP * ANSWERS_PER_PROMPT,
+    num_generations=ANSWERS_PER_PROMPT,
+    max_completion_length=MAX_TOKENS,
+    max_steps=NUM_STEPS,
+    seed=SEED,
     logging_steps=1,
     learning_rate=1e-4,
     save_strategy="no",
     report_to="none",
     use_vllm=USE_VLLM,
     vllm_mode="server",
+    vllm_server_port=PORT,
 )
 
 trainer_class = CheckpointGRPOTrainer if PART_CREDIT else GRPOTrainer
 rollout_func = None
 if CHECKPOINTS == "streamed":
-    rollout_func = make_rollout(score_stream_batch, prompt_targets)
+    rollout_func = make_rollout(score_stream_batch, prompt_targets, PORT)
 
 trainer = trainer_class(
     model=MODEL,
