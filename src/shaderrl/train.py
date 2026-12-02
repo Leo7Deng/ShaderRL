@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import sys
 import time
@@ -40,6 +41,9 @@ USE_VLLM = "vllm" in sys.argv[2:] or CHECKPOINTS == "streamed"
 # Add "check" to a streamed run to score the checkpoints again after
 # generation and log the largest difference. Costs time, so not for timing runs.
 STREAM_CHECK = "check" in sys.argv[2:]
+
+# The vLLM server must be started with the same model.
+MODEL = os.environ.get("SHADERRL_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
@@ -207,6 +211,8 @@ def render_reward(completions, name, **kwargs):
 
 
 RUN_NAME = CHECKPOINTS
+if "SHADERRL_MODEL" in os.environ:
+    RUN_NAME = MODEL.split("/")[-1] + "_" + RUN_NAME
 for flag in sys.argv[2:]:
     RUN_NAME += "_" + flag
 
@@ -230,7 +236,7 @@ if CHECKPOINTS == "streamed":
     rollout_func = make_rollout(score_stream_batch, prompt_targets)
 
 trainer = trainer_class(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
+    model=MODEL,
     reward_funcs=render_reward,
     rollout_func=rollout_func,
     args=args,
