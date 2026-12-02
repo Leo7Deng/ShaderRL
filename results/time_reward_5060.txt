@@ -1,0 +1,30 @@
+ uv run python src/shaderrl/time_reward.py
+100 programs x 10 checkpoints = 1000 images
+
+render, one at a time:         1.73 s  (1.73 ms each)
+render, 16 processes:          0.54 s  (0.54 ms each)
+failed renders: 0
+
+Using cached ./models
+Using cache found in ./models/facebookresearch_dino_main
+/home/leod/Projects/ShaderRL/.venv/lib/python3.12/site-packages/torch/nn/utils/weight_norm.py:145: FutureWarning: `torch.nn.utils.weight_norm` is deprecated in favor of `torch.nn.utils.parametrizations.weight_norm`.
+  WeightNorm.apply(module, name, dim)
+/home/leod/Projects/ShaderRL/.venv/lib/python3.12/site-packages/peft/tuners/tuners_utils.py:331: UserWarning: Already found a `peft_config` attribute in the model. This will lead to having multiple adapters in the model. Make sure to know what you are doing!
+  warnings.warn(
+load DreamSim:                 3.20 s
+preprocess (CPU):              0.14 s  (0.14 ms each)
+score, one at a time:         51.85 s  (51.85 ms each)
+score, batches of 64:        30.97 s  (30.97 ms each)
+  + target embedded once:     15.57 s  (15.57 ms each)  max difference 0.000107
+  + half precision:            6.37 s  (6.37 ms each)  max difference 0.000236
+
+generate 100 programs:         2.60 s  (19338 tokens, 7441 tokens/s)
+
+One training step with checkpoint rewards:
+  generation:                        2.60 s
+  reward, one at a time:            53.72 s  (2067% of generation)
+  reward, pool + batched + once:    16.24 s  (625% of generation)
+  final-only reward (1/10 of the work):    5.37 s
+
+whole script: 117.34 s
+(ShaderRL) leod@LeosPC:~/Projects/ShaderRL$
