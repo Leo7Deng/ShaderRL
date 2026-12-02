@@ -52,6 +52,7 @@ def setting(name, default):
 MODEL = setting("MODEL", "Qwen/Qwen2.5-0.5B-Instruct")  # the vLLM server must serve the same model
 PORT = setting("PORT", 8000)  # where the vLLM server listens
 SEED = setting("SEED", 42)
+IS_CORRECTION = setting("IS", 0) == 1
 SHAPES_PER_SCENE = setting("SHAPES", 3)
 PROMPTS_PER_STEP = setting("PROMPTS", 1)
 ANSWERS_PER_PROMPT = setting("ANSWERS", 8)
@@ -241,6 +242,10 @@ args = GRPOConfig(
     use_vllm=USE_VLLM,
     vllm_mode="server",
     vllm_server_port=PORT,
+    # TRL reweights answers by how differently the server and the trainer rate
+    # them. The two disagree a little even with the same weights, and over a
+    # long answer that adds up and drowns the learning signal, so it is off.
+    vllm_importance_sampling_correction=IS_CORRECTION,
 )
 
 trainer_class = IntermediateGRPOTrainer if PART_CREDIT else GRPOTrainer

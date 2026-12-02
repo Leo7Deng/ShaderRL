@@ -24,6 +24,12 @@ def stream_answer(answer, prompt_ids, target, trainer, port, outputs):
             "n": 1,
             "max_tokens": trainer.max_completion_length,
             "temperature": trainer.temperature,
+            # Say these out loud. Left out, the server falls back to the model's
+            # own defaults (top_p 0.8, top_k 20 for Qwen), and the trainer would
+            # then be learning from answers sampled a different way than it thinks.
+            "top_p": trainer.vllm_generation.top_p,
+            "top_k": trainer.vllm_generation.top_k,
+            "repetition_penalty": trainer.vllm_generation.repetition_penalty,
             "logprobs": 0,  # only the logprob of the token that was picked
             "output_kind": 1,  # each message holds only the new tokens
         },
