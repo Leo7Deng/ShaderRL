@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from shaderrl.render import render_svg
 
 NUM_PROGRAMS = 100      # programs in one training step
-NUM_CHECKPOINTS = 10    # partial programs scored per program
+NUM_INTERMEDIATE = 10    # partial programs scored per program
 IMAGE_SIZE = 224        # DreamSim resizes to 224 anyway
 SCORE_BATCH = 64
 GEN_MAX_TOKENS = 512
@@ -22,7 +22,7 @@ COLORS = ["red", "blue", "green", "orange", "purple", "black", "gold"]
 
 
 def make_svg(num_shapes):
-    """A fake program with num_shapes shapes, like a checkpoint after that many shapes."""
+    """A fake program with num_shapes shapes, like an intermediate render after that many shapes."""
     shapes = []
     for _ in range(num_shapes):
         color = random.choice(COLORS)
@@ -48,13 +48,13 @@ def main():
     program_start = time.perf_counter()
     random.seed(0)
 
-    # One SVG per checkpoint: program p, after 1 shape, 2 shapes, ... 10 shapes.
+    # One SVG per intermediate render: program p, after 1 shape, 2 shapes, ... 10 shapes.
     svgs = []
     for _ in range(NUM_PROGRAMS):
-        for k in range(1, NUM_CHECKPOINTS + 1):
+        for k in range(1, NUM_INTERMEDIATE + 1):
             svgs.append(make_svg(k))
     total = len(svgs)
-    print(f"{NUM_PROGRAMS} programs x {NUM_CHECKPOINTS} checkpoints = {total} images\n")
+    print(f"{NUM_PROGRAMS} programs x {NUM_INTERMEDIATE} renders = {total} images\n")
 
     # ---- 1. rendering (CPU) ----
     # Done before touching the GPU, so the worker processes start clean.
@@ -84,7 +84,7 @@ def main():
     model, preprocess = dreamsim(pretrained=True, device=device)
     load_time = time.perf_counter() - start
     print(f"load DreamSim:              {load_time:7.2f} s")
-    target = preprocess(render_small(make_svg(NUM_CHECKPOINTS))).to(device)
+    target = preprocess(render_small(make_svg(NUM_INTERMEDIATE))).to(device)
 
     # Preprocess = resize and turn into a tensor. This part runs on the CPU.
     start = time.perf_counter()
@@ -170,11 +170,11 @@ def main():
     # ---- summary ----
     slow = render_single + preprocess_time + score_single
     fast = render_pool + preprocess_time + score_once
-    print("One training step with checkpoint rewards:")
+    print("One training step with intermediate render rewards:")
     print(f"  generation:                     {generation:7.2f} s")
     print(f"  reward, one at a time:          {slow:7.2f} s  ({100 * slow / generation:.0f}% of generation)")
     print(f"  reward, pool + batched + once:  {fast:7.2f} s  ({100 * fast / generation:.0f}% of generation)")
-    print(f"  final-only reward (1/{NUM_CHECKPOINTS} of the work): {slow / NUM_CHECKPOINTS:7.2f} s")
+    print(f"  final-only reward (1/{NUM_INTERMEDIATE} of the work): {slow / NUM_INTERMEDIATE:7.2f} s")
 
     program_time = time.perf_counter() - program_start
     print(f"\nwhole script: {program_time:.2f} s")

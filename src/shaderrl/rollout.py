@@ -5,7 +5,7 @@ import time
 import requests
 
 from shaderrl import reward_service
-from shaderrl.checkpoints import find_checkpoints
+from shaderrl.intermediate import find_intermediate_renders
 
 
 def stream_answer(answer, prompt_ids, target, trainer, port, outputs):
@@ -33,7 +33,7 @@ def stream_answer(answer, prompt_ids, target, trainer, port, outputs):
 
     tokens = []
     logprobs = []
-    submitted = 0  # how many checkpoints of this answer went to the service
+    submitted = 0  # how many intermediate renders of this answer went to the service
     for line in response.iter_lines():
         # The stream is lines of "data: {json}", ending with "data: [DONE]".
         if not line.startswith(b"data: {"):
@@ -42,13 +42,13 @@ def stream_answer(answer, prompt_ids, target, trainer, port, outputs):
         tokens += choice["token_ids"]
         logprobs += [entry["logprob"] for entry in choice["logprobs"]["content"]]
 
-        # find_checkpoints on the text so far gives the first checkpoints of
+        # find_intermediate_renders on the text so far gives the first intermediate renders of
         # the full text, so anything past `submitted` is new.
         text = tokenizer.decode(tokens, skip_special_tokens=True)
-        checkpoints = find_checkpoints(text)
-        for _, svg in checkpoints[submitted:]:
+        renders = find_intermediate_renders(text)
+        for _, svg in renders[submitted:]:
             reward_service.submit(answer, svg, target)
-        submitted = len(checkpoints)
+        submitted = len(renders)
 
     outputs[answer] = (tokens, logprobs)
 
@@ -81,23 +81,23 @@ def make_rollout(score_batch, targets, port):
             thread.join()
         generate_time = time.perf_counter() - start
 
-        # Generation is over. Wait for the checkpoints that are still queued.
+        # Generation is over. Wait for the intermediate renders that are still queued.
         start = time.perf_counter()
         scores, counts = reward_service.finish()
         wait_time = time.perf_counter() - start
 
         metrics = trainer._metrics["train"]
         metrics["time/generate"].append(generate_time)
-        metrics["time/ckpt_wait"].append(wait_time)
-        metrics["time/ckpt_score_total"].append(counts["seconds"])
-        metrics["checkpoints"].append(counts["scored"] + counts["skipped"])
-        metrics["checkpoints_skipped"].append(counts["skipped"])
+        metrics["time/inter_wait"].append(wait_time)
+        metrics["time/inter_score_total"].append(counts["seconds"])
+        metrics["intermediate_renders"].append(counts["scored"] + counts["skipped"])
+        metrics["intermediate_skipped"].append(counts["skipped"])
         return {
             "prompt_ids": prompt_ids,
             "completion_ids": [tokens for tokens, _ in outputs],
             "logprobs": [logprobs for _, logprobs in outputs],
             # extra fields are handed to the reward function, one entry per answer
-            "checkpoint_scores": [scores.get(answer, []) for answer in range(len(prompts))],
+            "render_scores": [scores.get(answer, []) for answer in range(len(prompts))],
         }
 
     return rollout

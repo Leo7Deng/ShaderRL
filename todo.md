@@ -29,11 +29,11 @@ Deadline: Dec 6 (confirm this date)
 - [ ] TRL `rollout_func`: what it receives and must return
 - [ ] GRPO section of the DeepSeekMath paper
 
-## Checkpoints after generation (Nov 21 to 23)
+## Intermediate renders after generation (Nov 21 to 23)
 
-- [ ] Checkpoint detector on finished text: full SVG in, list of patched partial SVGs out
+- [ ] Intermediate render detector on finished text: full SVG in, list of patched partial SVGs out
 - [ ] Tests for the detector
-- [ ] Variant 1: score every checkpoint one at a time after generation
+- [ ] Variant 1: score every intermediate render one at a time after generation
 - [ ] Per-step timers: generation, rendering, scoring, training, written to a file
 - [ ] Variant 2: batched scoring after generation
 
@@ -41,13 +41,13 @@ Deadline: Dec 6 (confirm this date)
 
 - [ ] Streaming rollout function against a plain vLLM server
 - [ ] Request token ids and logprobs in the stream
-- [ ] Checkpoint detector on arriving text
+- [ ] Intermediate render detector on arriving text
 - [ ] Reward service: queue, batches, skip when behind
 - [ ] Check streamed rewards exactly match the after-generation ones
 - [ ] Variant 4: streamed
 - [ ] Variant 3: overlapped with the next step (drop if short on time)
 
-## Training on checkpoint rewards (Nov 28 to 30)
+## Training on intermediate render rewards (Nov 28 to 30)
 
 - [ ] Trainer subclass: credit each part with its improvement, plus the final score
 - [ ] Pick the image-to-SVG dataset, hold out a test set
@@ -58,7 +58,7 @@ Deadline: Dec 6 (confirm this date)
 
 - [ ] Price a two-GPU machine and check it against the budget
 - [ ] Four-way timing comparison
-- [ ] Final-only versus checkpoint rewards at equal GPU-hours
+- [ ] Final-only versus intermediate render rewards at equal GPU-hours
 - [ ] Compile rate, similarity to target, pass@k on held-out images
 
 ## Report (Dec 4 to 6)
@@ -69,5 +69,5 @@ Deadline: Dec 6 (confirm this date)
 
 ## Only if everything above is done
 
-- [ ] GLSL rendering and shader checkpoints
+- [ ] GLSL rendering and intermediate renders for shaders
 - [ ] Larger model for a final run

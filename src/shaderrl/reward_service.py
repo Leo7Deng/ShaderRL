@@ -2,10 +2,10 @@ import queue
 import threading
 import time
 
-MAX_BATCH = 64  # most checkpoints scored in one score_batch call
+MAX_BATCH = 64  # most intermediate renders scored in one score_batch call
 MAX_WAITING = 128  # more than this waiting means we are behind and start skipping
 
-jobs = queue.Queue()  # submit() puts checkpoints in, the worker takes them out
+jobs = queue.Queue()  # submit() puts intermediate renders in, the worker takes them out
 thread = None
 results = {}
 stats = {}
@@ -25,15 +25,15 @@ def start(score_batch):
 
 
 def submit(answer, svg, target, final=False):
-    """Hand one checkpoint of one answer to the worker. Returns right away."""
+    """Hand one intermediate render of one answer to the worker. Returns right away."""
     jobs.put((answer, svg, target, final))
 
 
 def finish():
-    """Wait until every checkpoint is scored or skipped, then stop the thread.
+    """Wait until every intermediate render is scored or skipped, then stop the thread.
 
     Returns (results, stats). results[answer] has one entry per submitted
-    checkpoint, in order: its score, or None if it was skipped.
+    intermediate render, in order: its score, or None if it was skipped.
     """
     jobs.put(None)  # None tells the worker that nothing more is coming
     thread.join()
@@ -64,11 +64,11 @@ def worker(score_batch):
                 if answer not in results:
                     results[answer] = []
                 # The place is reserved now, so the order stays right whatever
-                # happens later. A skipped checkpoint simply keeps its None.
+                # happens later. A skipped intermediate render simply keeps its None.
                 results[answer].append(None)
                 waiting.append((answer, len(results[answer]) - 1, svg, target, final))
 
-            # Behind: drop the oldest checkpoints, but never a final one.
+            # Behind: drop the oldest intermediate renders, but never a final one.
             too_many = len(waiting) - MAX_WAITING
             kept = []
             for item in waiting:
@@ -87,7 +87,7 @@ def worker(score_batch):
             scores = score_batch([item[2] for item in batch], [item[3] for item in batch])
             stats["seconds"] += time.perf_counter() - start_time
             if len(scores) != len(batch):
-                raise ValueError(f"score_batch returned {len(scores)} scores for {len(batch)} checkpoints")
+                raise ValueError(f"score_batch returned {len(scores)} scores for {len(batch)} intermediate renders")
             for item, score in zip(batch, scores):
                 results[item[0]][item[1]] = score
             stats["scored"] += len(batch)

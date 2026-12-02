@@ -11,34 +11,34 @@ from PIL import Image
 from trl.trainer.grpo_config import GRPOConfig
 from trl.trainer.grpo_trainer import GRPOTrainer
 
-from shaderrl.checkpoints import find_checkpoints
-from shaderrl.credit import CheckpointGRPOTrainer
+from shaderrl.intermediate import find_intermediate_renders
+from shaderrl.credit import IntermediateGRPOTrainer
 from shaderrl.render import render_svg
 from shaderrl.reward import embed_images, score_images
 from shaderrl.rollout import make_rollout
 
-# How checkpoint rewards are computed. Can also be given on the command line.
+# How intermediate render rewards are computed. Can also be given on the command line.
 #   none     final reward only (the baseline)
-#   single   every checkpoint rendered and scored by itself
-#   batched  all checkpoints of a step rendered, then scored together
+#   single   every intermediate render made and scored by itself
+#   batched  all intermediate renders of a step made, then scored together
 #   both     single and batched on the same answers, to compare their scores
 #   streamed scored while the answers are still being generated (needs vllm)
-CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
+INTERMEDIATE = sys.argv[1] if len(sys.argv) > 1 else "batched"
 
-# Add "credit" on the command line to also learn from the checkpoint scores:
+# Add "credit" on the command line to also learn from the intermediate render scores:
 # each part of an answer is credited with how much it improved the picture.
-# Without it the checkpoint scores are only measured.
+# Without it the intermediate render scores are only measured.
 PART_CREDIT = "credit" in sys.argv[2:]
-if PART_CREDIT and CHECKPOINTS == "none":
-    sys.exit("credit needs checkpoint scores, use single or batched")
+if PART_CREDIT and INTERMEDIATE == "none":
+    sys.exit("credit needs intermediate render scores, use single or batched")
 
 # Add "vllm" on the command line to generate with a vLLM server on a second
 # GPU. Without it TRL generates with the training model itself, which is slow.
 # Start the server first:
 #   CUDA_VISIBLE_DEVICES=1 uv run trl vllm-serve --model Qwen/Qwen2.5-0.5B-Instruct
-USE_VLLM = "vllm" in sys.argv[2:] or CHECKPOINTS == "streamed"
+USE_VLLM = "vllm" in sys.argv[2:] or INTERMEDIATE == "streamed"
 
-# Add "check" to a streamed run to score the checkpoints again after
+# Add "check" to a streamed run to score the intermediate renders again after
 # generation and log the largest difference. Costs time, so not for timing runs.
 STREAM_CHECK = "check" in sys.argv[2:]
 
@@ -84,7 +84,7 @@ def target_svg(scene):
 
 
 # A fixed set of random scenes. Several shapes per scene, so an answer
-# has several checkpoints. The seed keeps the scenes the same in every run.
+# has several intermediate renders. The seed keeps the scenes the same in every run.
 rng = random.Random(0)
 names = []
 target_images = []
@@ -115,7 +115,7 @@ for name in names:
 dataset = Dataset.from_dict({"prompt": prompts * 50, "name": names * 50})
 
 
-def score_checkpoints_single(svgs, targets):
+def score_intermediate_single(svgs, targets):
     render_time = 0.0
     score_time = 0.0
     scores = []
@@ -131,7 +131,7 @@ def score_checkpoints_single(svgs, targets):
     return scores, render_time, score_time
 
 
-def score_checkpoints_batched(svgs, targets):
+def score_intermediate_batched(svgs, targets):
     if len(svgs) == 0:
         return [], 0.0, 0.0
     start = time.perf_counter()
@@ -147,7 +147,7 @@ def score_checkpoints_batched(svgs, targets):
 
 def score_stream_batch(svgs, targets):
     # What the reward service calls for each batch during generation.
-    scores, _, _ = score_checkpoints_batched(svgs, targets)
+    scores, _, _ = score_intermediate_batched(svgs, targets)
     return scores
 
 
@@ -171,48 +171,48 @@ def render_reward(completions, name, **kwargs):
         log_metric("time/score", score_time)
         log_metric("render_failed", failed / len(images))
 
-    if CHECKPOINTS == "none":
+    if INTERMEDIATE == "none":
         return scores
 
-    # Checkpoint scores are only measured here. The trainer still gets
+    # Intermediate render scores are only measured here. The trainer still gets
     # the final scores and nothing else.
     svgs = []
     targets = []
-    owners = []  # which answer each checkpoint came from
+    owners = []  # which answer each intermediate render came from
     for i, (c, n) in enumerate(zip(completions, name)):
-        for _, svg in find_checkpoints(c[0]["content"]):
+        for _, svg in find_intermediate_renders(c[0]["content"]):
             svgs.append(svg)
             targets.append(target_embeds[n])
             owners.append(i)
 
-    if CHECKPOINTS == "streamed":
-        # Already scored during generation. A skipped checkpoint has None.
-        per_answer = kwargs["checkpoint_scores"]
+    if INTERMEDIATE == "streamed":
+        # Already scored during generation. A skipped intermediate render has None.
+        per_answer = kwargs["render_scores"]
         if STREAM_CHECK and log_metric is not None:
-            after_scores, _, _ = score_checkpoints_batched(svgs, targets)
+            after_scores, _, _ = score_intermediate_batched(svgs, targets)
             stream_scores = [s for answer in per_answer for s in answer]
             if len(stream_scores) != len(after_scores):
-                log_metric("ckpt_count_mismatch", 1.0)
+                log_metric("inter_count_mismatch", 1.0)
             else:
                 diffs = [abs(a - b) for a, b in zip(stream_scores, after_scores) if a is not None]
-                log_metric("ckpt_max_diff", max(diffs, default=0.0))
+                log_metric("inter_max_diff", max(diffs, default=0.0))
     else:
-        if CHECKPOINTS == "single":
-            ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_single(svgs, targets)
+        if INTERMEDIATE == "single":
+            inter_scores, inter_render_time, inter_score_time = score_intermediate_single(svgs, targets)
         else:
-            ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_batched(svgs, targets)
+            inter_scores, inter_render_time, inter_score_time = score_intermediate_batched(svgs, targets)
         per_answer = [[] for _ in completions]
-        for i, s in zip(owners, ckpt_scores):
+        for i, s in zip(owners, inter_scores):
             per_answer[i].append(s)
 
         if log_metric is not None:
-            log_metric("time/ckpt_render", ckpt_render)
-            log_metric("time/ckpt_score", ckpt_score)
-            log_metric("checkpoints", len(svgs))
-            if CHECKPOINTS == "both":
-                single_scores, _, _ = score_checkpoints_single(svgs, targets)
-                diffs = [abs(a - b) for a, b in zip(single_scores, ckpt_scores)]
-                log_metric("ckpt_max_diff", max(diffs, default=0.0))
+            log_metric("time/inter_render", inter_render_time)
+            log_metric("time/inter_score", inter_score_time)
+            log_metric("intermediate_renders", len(svgs))
+            if INTERMEDIATE == "both":
+                single_scores, _, _ = score_intermediate_single(svgs, targets)
+                diffs = [abs(a - b) for a, b in zip(single_scores, inter_scores)]
+                log_metric("inter_max_diff", max(diffs, default=0.0))
 
     if PART_CREDIT:
         # Hand the scores to the trainer, which turns them into per-token credit.
@@ -220,7 +220,7 @@ def render_reward(completions, name, **kwargs):
     return scores
 
 
-RUN_NAME = CHECKPOINTS
+RUN_NAME = INTERMEDIATE
 for flag in sys.argv[2:]:
     RUN_NAME += "_" + flag
 # SHADERRL_NAME=big gives results/train_big_<run>.jsonl, to keep experiments apart.
@@ -243,9 +243,9 @@ args = GRPOConfig(
     vllm_server_port=PORT,
 )
 
-trainer_class = CheckpointGRPOTrainer if PART_CREDIT else GRPOTrainer
+trainer_class = IntermediateGRPOTrainer if PART_CREDIT else GRPOTrainer
 rollout_func = None
-if CHECKPOINTS == "streamed":
+if INTERMEDIATE == "streamed":
     rollout_func = make_rollout(score_stream_batch, prompt_targets, PORT)
 
 trainer = trainer_class(

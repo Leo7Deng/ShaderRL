@@ -14,7 +14,7 @@ class BlockedScorer:
     """A fake score_batch whose first call waits until the test calls release().
 
     While it waits the service is "behind", and the test can pile up
-    checkpoints without depending on timing.
+    intermediate renders without depending on timing.
     """
 
     def __init__(self):
@@ -29,7 +29,7 @@ class BlockedScorer:
         return [float(len(svg)) for svg in svgs]
 
     def block_worker(self):
-        # One checkpoint for answer 0, then wait until the worker is stuck scoring it.
+        # One intermediate render for answer 0, then wait until the worker is stuck scoring it.
         reward_service.submit(0, "x", None)
         assert self.started.wait(timeout=5)
 
@@ -79,7 +79,7 @@ def test_submit_from_several_threads():
         assert results[answer] == [float(answer * 100 + k) for k in range(1, 51)]
 
 
-def test_waiting_checkpoints_are_scored_in_one_batch():
+def test_waiting_intermediate_renders_are_scored_in_one_batch():
     scorer = BlockedScorer()
     reward_service.start(scorer)
     scorer.block_worker()
@@ -112,7 +112,7 @@ def test_oldest_are_skipped_when_behind_but_never_a_final_one(monkeypatch):
     scorer = BlockedScorer()
     reward_service.start(scorer)
     scorer.block_worker()
-    # 20 checkpoints pile up: 10 for answer 1, then 10 for answer 2.
+    # 20 intermediate renders pile up: 10 for answer 1, then 10 for answer 2.
     for answer in [1, 2]:
         for k in range(10):
             reward_service.submit(answer, "y", None, final=(k == 9))
@@ -128,7 +128,7 @@ def test_oldest_are_skipped_when_behind_but_never_a_final_one(monkeypatch):
     assert scorer.batch_sizes == [1, 5]
 
 
-def test_final_checkpoints_are_kept_even_above_the_limit(monkeypatch):
+def test_final_intermediate_renders_are_kept_even_above_the_limit(monkeypatch):
     monkeypatch.setattr(reward_service, "MAX_WAITING", 2)
     scorer = BlockedScorer()
     reward_service.start(scorer)

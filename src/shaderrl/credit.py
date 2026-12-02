@@ -3,31 +3,31 @@ import time
 import torch
 from trl.trainer.grpo_trainer import GRPOTrainer
 
-from shaderrl.checkpoints import find_checkpoints
+from shaderrl.intermediate import find_intermediate_renders
 
 # Both from the IR4RL paper (their SVG settings).
-DISCOUNT = 0.9  # how fast credit fades for tokens further before a checkpoint
+DISCOUNT = 0.9  # how fast credit fades for tokens further before an intermediate render
 PROCESS_WEIGHT = 10.0  # how much the per-token credit counts next to the final score
 
 
-def credit_per_token(token_char_positions, checkpoint_ends, checkpoint_scores, start_score):
+def credit_per_token(token_char_positions, render_ends, render_scores, start_score):
     """For each token, the credit it gets for the improvements that came after it.
 
     token_char_positions  the character in the answer text where each token starts
-    checkpoint_ends       the character where each checkpoint ends
-    checkpoint_scores     the score at each checkpoint
+    render_ends           the character where each intermediate render ends
+    render_scores         the score at each intermediate render
     start_score           the score of the empty picture, before any shape
 
-    This is the rule from IR4RL. A checkpoint's improvement is its score minus
-    the score before it. Every token up to the checkpoint gets a share of that
+    This is the rule from IR4RL. The improvement of an intermediate render is its score minus
+    the score before it. Every token up to the intermediate render gets a share of that
     improvement, and the share shrinks by DISCOUNT for each token of distance.
     """
     credit = [0.0] * len(token_char_positions)
     previous_score = start_score
-    for end, score in zip(checkpoint_ends, checkpoint_scores):
+    for end, score in zip(render_ends, render_scores):
         improvement = score - previous_score
         previous_score = score
-        # The token that finishes this checkpoint: the last one starting before its end.
+        # The token that finishes this intermediate render: the last one starting before its end.
         last = 0
         for t in range(len(token_char_positions)):
             if token_char_positions[t] < end:
@@ -37,9 +37,9 @@ def credit_per_token(token_char_positions, checkpoint_ends, checkpoint_scores, s
     return credit
 
 
-class CheckpointGRPOTrainer(GRPOTrainer):
+class IntermediateGRPOTrainer(GRPOTrainer):
     # The reward function fills this in every step, one entry per answer:
-    # (score of the empty picture, list of checkpoint scores)
+    # (score of the empty picture, list of intermediate render scores)
     answer_scores = []
 
     def _generate_and_score_completions(self, inputs):
@@ -51,7 +51,7 @@ class CheckpointGRPOTrainer(GRPOTrainer):
 
         credit = torch.zeros(ids.shape)
         for i in range(ids.size(0)):
-            start_score, checkpoint_scores = self.answer_scores[i]
+            start_score, render_scores = self.answer_scores[i]
             tokens = ids[i, : int(mask[i].sum())].tolist()
 
             # A token starts where the text of all tokens before it ends.
@@ -59,17 +59,17 @@ class CheckpointGRPOTrainer(GRPOTrainer):
             for t in range(len(tokens)):
                 token_char_positions.append(len(tokenizer.decode(tokens[:t], skip_special_tokens=True)))
             text = tokenizer.decode(tokens, skip_special_tokens=True)
-            checkpoint_ends = [end for end, _ in find_checkpoints(text)]
-            if len(checkpoint_ends) != len(checkpoint_scores):
+            render_ends = [end for end, _ in find_intermediate_renders(text)]
+            if len(render_ends) != len(render_scores):
                 # should not happen, fall back to the final score only
-                checkpoint_ends, checkpoint_scores = [], []
-            # A checkpoint the reward service skipped has no score. Leaving it
+                render_ends, render_scores = [], []
+            # An intermediate render the reward service skipped has no score. Leaving it
             # out merges its improvement into the next one.
-            scored = [k for k in range(len(checkpoint_scores)) if checkpoint_scores[k] is not None]
-            checkpoint_ends = [checkpoint_ends[k] for k in scored]
-            checkpoint_scores = [checkpoint_scores[k] for k in scored]
+            scored = [k for k in range(len(render_scores)) if render_scores[k] is not None]
+            render_ends = [render_ends[k] for k in scored]
+            render_scores = [render_scores[k] for k in scored]
 
-            row = credit_per_token(token_char_positions, checkpoint_ends, checkpoint_scores, start_score)
+            row = credit_per_token(token_char_positions, render_ends, render_scores, start_score)
             credit[i, : len(tokens)] = torch.tensor(row)
 
         # TRL's advantage is one number per answer, from the final score.
