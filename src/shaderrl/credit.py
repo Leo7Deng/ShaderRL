@@ -76,6 +76,11 @@ class CheckpointGRPOTrainer(GRPOTrainer):
             if len(checkpoint_ends) != len(checkpoint_scores):
                 # should not happen, fall back to the final score only
                 checkpoint_ends, checkpoint_scores = [], []
+            # A checkpoint the reward service skipped has no score. Leaving it
+            # out merges its part into the next one.
+            scored = [k for k in range(len(checkpoint_scores)) if checkpoint_scores[k] is not None]
+            checkpoint_ends = [checkpoint_ends[k] for k in scored]
+            checkpoint_scores = [checkpoint_scores[k] for k in scored]
 
             credit = credit_per_token(token_char_positions, checkpoint_ends, checkpoint_scores, start_score)
             rewards[i, : len(tokens)] = final + torch.tensor(credit)

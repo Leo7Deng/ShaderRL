@@ -14,12 +14,14 @@ from shaderrl.checkpoints import find_checkpoints
 from shaderrl.credit import CheckpointGRPOTrainer
 from shaderrl.render import render_svg
 from shaderrl.reward import embed_images, score_images
+from shaderrl.rollout import make_rollout
 
 # How checkpoint rewards are computed. Can also be given on the command line.
 #   none     final reward only (the baseline)
 #   single   every checkpoint rendered and scored by itself
 #   batched  all checkpoints of a step rendered, then scored together
 #   both     single and batched on the same answers, to compare their scores
+#   streamed scored while the answers are still being generated (needs vllm)
 CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
 
 # Add "credit" on the command line to also learn from the checkpoint scores:
@@ -28,6 +30,16 @@ CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
 PART_CREDIT = "credit" in sys.argv[2:]
 if PART_CREDIT and CHECKPOINTS == "none":
     sys.exit("credit needs checkpoint scores, use single or batched")
+
+# Add "vllm" on the command line to generate with a vLLM server on a second
+# GPU. Without it TRL generates with the training model itself, which is slow.
+# Start the server first:
+#   CUDA_VISIBLE_DEVICES=1 uv run trl vllm-serve --model Qwen/Qwen2.5-0.5B-Instruct
+USE_VLLM = "vllm" in sys.argv[2:] or CHECKPOINTS == "streamed"
+
+# Add "check" to a streamed run to score the checkpoints again after
+# generation and log the largest difference. Costs time, so not for timing runs.
+STREAM_CHECK = "check" in sys.argv[2:]
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
@@ -79,10 +91,11 @@ for n, s in zip(names, score_images([blank] * len(names), all_embeds)):
     blank_scores[n] = s
 
 prompts = []
+prompt_targets = {}  # the streaming rollout only sees the prompt, so it looks targets up by its text
 for name in names:
-    prompts.append(
-        [{"role": "user", "content": f"Draw these shapes in a row from left to right: {name}. Reply with only SVG code"}]
-    )
+    text = f"Draw these shapes in a row from left to right: {name}. Reply with only SVG code"
+    prompts.append([{"role": "user", "content": text}])
+    prompt_targets[text] = target_embeds[name]
 dataset = Dataset.from_dict({"prompt": prompts * 50, "name": names * 50})
 
 
@@ -114,6 +127,12 @@ def score_checkpoints_batched(svgs, targets):
     torch.cuda.synchronize()
     score_time = time.perf_counter() - start
     return scores, render_time, score_time
+
+
+def score_stream_batch(svgs, targets):
+    # What the reward service calls for each batch during generation.
+    scores, _, _ = score_checkpoints_batched(svgs, targets)
+    return scores
 
 
 def render_reward(completions, name, **kwargs):
@@ -150,30 +169,46 @@ def render_reward(completions, name, **kwargs):
             targets.append(target_embeds[n])
             owners.append(i)
 
-    if CHECKPOINTS == "single":
-        ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_single(svgs, targets)
+    if CHECKPOINTS == "streamed":
+        # Already scored during generation. A skipped checkpoint has None.
+        per_answer = kwargs["checkpoint_scores"]
+        if STREAM_CHECK and log_metric is not None:
+            after_scores, _, _ = score_checkpoints_batched(svgs, targets)
+            stream_scores = [s for answer in per_answer for s in answer]
+            if len(stream_scores) != len(after_scores):
+                log_metric("ckpt_count_mismatch", 1.0)
+            else:
+                diffs = [abs(a - b) for a, b in zip(stream_scores, after_scores) if a is not None]
+                log_metric("ckpt_max_diff", max(diffs, default=0.0))
     else:
-        ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_batched(svgs, targets)
+        if CHECKPOINTS == "single":
+            ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_single(svgs, targets)
+        else:
+            ckpt_scores, ckpt_render, ckpt_score = score_checkpoints_batched(svgs, targets)
+        per_answer = [[] for _ in completions]
+        for i, s in zip(owners, ckpt_scores):
+            per_answer[i].append(s)
 
-    if log_metric is not None:
-        log_metric("time/ckpt_render", ckpt_render)
-        log_metric("time/ckpt_score", ckpt_score)
-        log_metric("checkpoints", len(svgs))
-        if CHECKPOINTS == "both":
-            single_scores, _, _ = score_checkpoints_single(svgs, targets)
-            diffs = [abs(a - b) for a, b in zip(single_scores, ckpt_scores)]
-            log_metric("ckpt_max_diff", max(diffs, default=0.0))
+        if log_metric is not None:
+            log_metric("time/ckpt_render", ckpt_render)
+            log_metric("time/ckpt_score", ckpt_score)
+            log_metric("checkpoints", len(svgs))
+            if CHECKPOINTS == "both":
+                single_scores, _, _ = score_checkpoints_single(svgs, targets)
+                diffs = [abs(a - b) for a, b in zip(single_scores, ckpt_scores)]
+                log_metric("ckpt_max_diff", max(diffs, default=0.0))
 
     if PART_CREDIT:
         # Hand the scores to the trainer, which turns them into per-token credit.
-        answer_scores = [(scores[i], blank_scores[name[i]], []) for i in range(len(completions))]
-        for i, s in zip(owners, ckpt_scores):
-            answer_scores[i][2].append(s)
-        trainer.answer_scores = answer_scores
+        trainer.answer_scores = [
+            (scores[i], blank_scores[name[i]], per_answer[i]) for i in range(len(completions))
+        ]
     return scores
 
 
-RUN_NAME = CHECKPOINTS + ("_credit" if PART_CREDIT else "")
+RUN_NAME = CHECKPOINTS
+for flag in sys.argv[2:]:
+    RUN_NAME += "_" + flag
 
 args = GRPOConfig(
     output_dir=f"runs/{RUN_NAME}",
@@ -185,12 +220,19 @@ args = GRPOConfig(
     learning_rate=1e-4,
     save_strategy="no",
     report_to="none",
+    use_vllm=USE_VLLM,
+    vllm_mode="server",
 )
 
 trainer_class = CheckpointGRPOTrainer if PART_CREDIT else GRPOTrainer
+rollout_func = None
+if CHECKPOINTS == "streamed":
+    rollout_func = make_rollout(score_stream_batch, prompt_targets)
+
 trainer = trainer_class(
     model="Qwen/Qwen2.5-0.5B-Instruct",
     reward_funcs=render_reward,
+    rollout_func=rollout_func,
     args=args,
     train_dataset=dataset,
     peft_config=LoraConfig(r=16, lora_alpha=32, task_type="CAUSAL_LM"),
