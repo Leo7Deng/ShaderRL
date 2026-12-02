@@ -1,4 +1,5 @@
 import json
+import random
 import sys
 import time
 
@@ -22,29 +23,40 @@ CHECKPOINTS = sys.argv[1] if len(sys.argv) > 1 else "batched"
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
 SHAPES = ["circle", "square", "triangle"]
+SHAPES_PER_SCENE = 3
+NUM_SCENES = 12
 
 
-def target_svg(color, shape):
-    if shape == "circle":
-        body = f'<circle cx="128" cy="128" r="80" fill="{color}"/>'
-    elif shape == "square":
-        body = f'<rect x="48" y="48" width="160" height="160" fill="{color}"/>'
-    else:
-        body = f'<polygon points="128,40 216,208 40,208" fill="{color}"/>'
+def target_svg(scene):
+    # The shapes sit in a row, each in its own slot of the 256 wide picture.
+    slot = 256 / len(scene)
+    r = 0.35 * slot
+    body = ""
+    for i, (color, shape) in enumerate(scene):
+        cx = slot * (i + 0.5)
+        if shape == "circle":
+            body += f'<circle cx="{cx:.0f}" cy="128" r="{r:.0f}" fill="{color}"/>'
+        elif shape == "square":
+            body += f'<rect x="{cx - r:.0f}" y="{128 - r:.0f}" width="{2 * r:.0f}" height="{2 * r:.0f}" fill="{color}"/>'
+        else:
+            body += f'<polygon points="{cx:.0f},{128 - r:.0f} {cx + r:.0f},{128 + r:.0f} {cx - r:.0f},{128 + r:.0f}" fill="{color}"/>'
     return (
         '<svg width="256" height="256" viewBox="0 0 256 256" '
         f'xmlns="http://www.w3.org/2000/svg">{body}</svg>'
     )
 
 
-# One target picture per prompt, run through DreamSim once at startup.
+# A fixed set of random scenes. Several shapes per scene, so an answer
+# has several checkpoints. The seed keeps the scenes the same in every run.
+rng = random.Random(0)
 names = []
 target_images = []
-for color in COLORS:
-    for shape in SHAPES:
-        names.append(f"{color} {shape}")
-        target_images.append(render_svg(target_svg(color, shape), IMAGE_SIZE))
+for _ in range(NUM_SCENES):
+    scene = [(rng.choice(COLORS), rng.choice(SHAPES)) for _ in range(SHAPES_PER_SCENE)]
+    names.append(", ".join(f"a {color} {shape}" for color, shape in scene))
+    target_images.append(render_svg(target_svg(scene), IMAGE_SIZE))
 
+# One target picture per prompt, run through DreamSim once at startup.
 all_embeds = embed_images(target_images)
 target_embeds = {}
 for i in range(len(names)):
@@ -53,7 +65,7 @@ for i in range(len(names)):
 prompts = []
 for name in names:
     prompts.append(
-        [{"role": "user", "content": f"Draw a {name}. Reply with only SVG code"}]
+        [{"role": "user", "content": f"Draw these shapes in a row from left to right: {name}. Reply with only SVG code"}]
     )
 dataset = Dataset.from_dict({"prompt": prompts * 50, "name": names * 50})
 
