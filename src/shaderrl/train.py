@@ -61,6 +61,9 @@ PROMPTS_PER_STEP = setting("PROMPTS", 1)
 ANSWERS_PER_PROMPT = setting("ANSWERS", 8)
 MAX_TOKENS = setting("TOKENS", 256)
 NUM_STEPS = setting("STEPS", 100)
+# Train on the answers of one step in this many parts, for when they do not
+# fit in GPU memory together. They are still generated and scored together.
+TRAIN_PARTS = setting("PARTS", 1)
 
 IMAGE_SIZE = 224
 COLORS = ["red", "blue", "green", "orange"]
@@ -231,7 +234,8 @@ if "SHADERRL_NAME" in os.environ:
 
 args = GRPOConfig(
     output_dir=f"runs/{RUN_NAME}",
-    per_device_train_batch_size=PROMPTS_PER_STEP * ANSWERS_PER_PROMPT,
+    per_device_train_batch_size=PROMPTS_PER_STEP * ANSWERS_PER_PROMPT // TRAIN_PARTS,
+    gradient_accumulation_steps=TRAIN_PARTS,
     num_generations=ANSWERS_PER_PROMPT,
     max_completion_length=MAX_TOKENS,
     max_steps=NUM_STEPS,
