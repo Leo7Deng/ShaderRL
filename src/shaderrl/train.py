@@ -12,6 +12,7 @@ from trl.trainer.grpo_config import GRPOConfig
 from trl.trainer.grpo_trainer import GRPOTrainer
 
 from shaderrl.intermediate import find_intermediate_renders
+import shaderrl.credit
 from shaderrl.credit import IntermediateGRPOTrainer
 from shaderrl.render import render_many, render_svg
 from shaderrl.reward import embed_images, score_images
@@ -53,6 +54,8 @@ MODEL = setting("MODEL", "Qwen/Qwen2.5-0.5B-Instruct")  # the vLLM server must s
 PORT = setting("PORT", 8000)  # where the vLLM server listens
 SEED = setting("SEED", 42)
 IS_CORRECTION = setting("IS", 0) == 1
+# how much the per-token credit counts next to the final score (IR4RL uses 10)
+shaderrl.credit.PROCESS_WEIGHT = setting("WEIGHT", 10.0)
 SHAPES_PER_SCENE = setting("SHAPES", 3)
 PROMPTS_PER_STEP = setting("PROMPTS", 1)
 ANSWERS_PER_PROMPT = setting("ANSWERS", 8)
