@@ -1,0 +1,125 @@
+Notes on the runs in this folder (Dec 2-3, 2026)
+
+Machine: rented, 2x RTX 4090, Xeon Gold 6330 2.0 GHz (shared host).
+Trainer on GPU 0, vLLM server on GPU 1. Model Qwen2.5-0.5B-Instruct with LoRA
+unless the name starts with 3b (Qwen2.5-3B-Instruct). Reward is DreamSim
+similarity between the rendered SVG and the target picture.
+
+Run names
+  none / single / batched / both   local generation (TRL default), 8 answers, 3 shapes, 100 steps
+  *_vllm, streamed                 generation by the vLLM server, same sizes
+  big_*                            paper scale: 8 prompts x 16 answers = 128 per step, 8 shapes, 512 tokens, 30 steps
+                                   (big_single_vllm only 10 steps)
+  3b_*                             3B model, 4 prompts x 8 answers = 32 per step, 8 shapes, 20 steps
+  3b64_*                           3B model, 4 prompts x 16 answers = 64 per step, 8 shapes, 15 steps
+  seed<i>_*                        learning runs, 8 answers, 5 shapes, 200 steps, seeds 1-3
+  w1_seed<i>_*, w3_seed<i>_*       the same with credit weight 1 and 3 (SHADERRL_WEIGHT)
+  *_check, both                    score every intermediate render twice and log the largest difference
+
+1. Cost of intermediate renders (total step time, added time over final-only)
+
+  small, 8 answers, ~23 intermediate renders per step
+    final-only       1164 ms
+    one at a time    2191 ms   +1027 ms  (+88%)
+    batched          1203 ms     +39 ms   (+3%)
+    streamed         1224 ms     +60 ms   (+5%)
+
+  paper scale, 128 answers, ~860 intermediate renders per step
+    final-only       6263 ms
+    one at a time   42767 ms  +36504 ms (+583%)
+    batched          9014 ms   +2751 ms  (+44%)
+    streamed         7746 ms   +1483 ms  (+24%)
+
+  3B model, 32 answers, ~260 intermediate renders per step
+    final-only      11833 ms
+    batched         12915 ms   +1082 ms   (+9%)
+    streamed        12025 ms    +192 ms   (+2%)
+
+  3B model, 64 answers, ~520 intermediate renders per step
+    final-only      16706 ms
+    batched         17603 ms    +897 ms   (+5%)
+    streamed        16315 ms    -391 ms   (wait 11 ms)
+  Here the rest of the step varies by about 0.3 s between runs (streamed came
+  out faster than final-only), so compare the reward part instead: batched
+  spends 1521 ms more on rendering and scoring than final-only, streamed
+  waits 11 ms.
+
+  Reading: one at a time is never worth it. Batched is enough at small scale.
+  Streaming helps when there are many renders or generation is long. With the
+  3B model generation takes ~8 s, so all scoring fits inside it (wait 2 ms).
+  At paper scale with the small model generation is only ~3.2 s and scoring
+  860 renders takes ~4 s, so ~1.4 s is still waited for after generation.
+  IR4RL reports the process reward at about half of each step.
+
+2. Are streamed scores the same as scores computed after generation?
+
+  small:        largest difference 0.000200 over 100 steps
+  paper scale:  about 0.0001 in most steps, largest 0.0076; 4 of 30 steps above 0.001
+  A trace run found 4 renders out of ~26000 that differ by more than 0.001
+  (0.003 to 0.012). Same SVG text both times. 3 of the 4 contain <text>.
+  Cause not found. Almost nothing skipped (4 of 863 per step at paper scale, 0 elsewhere).
+  one at a time vs batched (run "both"): largest difference 0.000237.
+
+3. Learning: final score only vs per-token credit (IR4RL rule, discount 0.9, weight 10)
+
+  mean reward, first 20 steps -> last 20 steps, 200 steps
+              final-only          streamed + credit
+    seed 1    0.397 -> 0.544      0.409 -> 0.488
+    seed 2    0.417 -> 0.524      0.421 -> 0.487
+    seed 3    0.400 -> 0.594      0.402 -> 0.530
+    mean      0.405 -> 0.554      0.411 -> 0.502
+
+  control, streamed scoring but no credit (changes only how answers are generated):
+    seed 1    0.397 -> 0.539
+    seed 2    0.414 -> 0.537
+    seed 3    0.403 -> 0.510
+    mean      0.405 -> 0.529
+
+  credit weight 1 and 3 in place of 10:
+              weight 1            weight 3
+    seed 1    0.394 -> 0.558      0.405 -> 0.530
+    seed 2    0.363 -> 0.498      0.378 -> 0.577
+    seed 3    0.390 -> 0.550      0.358 -> 0.531
+    mean      0.382 -> 0.535      0.380 -> 0.546
+
+  All five settings, mean of the last 20 steps over three seeds:
+    final-only 0.554, streamed no credit 0.529, weight 1 0.535, weight 3 0.546, weight 10 0.502
+
+  Per-token credit did not help here. With weight 10 it ended lowest; with
+  weight 1 or 3 it ended about where the runs without credit did. The gaps
+  are about as large as the spread between seeds (0.50 to 0.59), so this is
+  "no benefit seen", not "credit hurts".
+  The step times of the seed runs mean nothing: six runs shared the machine.
+  Different from IR4RL: text prompts not images, 0.5B model, DreamSim score,
+  one render per shape, constants not tuned, only 200 steps.
+
+4. Local generation vs vLLM
+
+  Step time 5117 ms -> 1164 ms (final-only, 8 answers). Local generation spends
+  ~93% of the step in a per-token Python loop.
+  Reward after 100 steps: local 0.46 -> 0.71, vLLM 0.42 -> 0.51 (one seed each).
+  The gap is not explained. Found and fixed: server ran bf16 while the trainer
+  ran fp32; streamed requests left out top_p/top_k/repetition_penalty; TRL's
+  importance sampling correction shrank the gradients (now off). Still open:
+  server and trainer logprobs differ by ~0.01 per token at step 1.
+
+5. Things that broke and are worth a line in the report
+
+  - CairoSVG can hang on a bad SVG. Rendering now runs in 16 worker processes
+    with a 5 s limit (also made rendering 128 answers go from 454 ms to 82 ms).
+  - First streaming reader: one thread per answer, each decoding the whole
+    answer on every token. At 128 answers Python was so busy that the step was
+    slower than batched (11.3 s) and 738 of 874 renders were skipped. Fixed
+    with one request per prompt and looking for shapes only when a ">" arrives.
+  - Weight sync refuses one GPU for server and trainer unless
+    NCCL_MULTI_RANK_GPU_ENABLE=1 is set for both.
+  - Several runs on one machine need different vllm_group_port values.
+
+6. For the TRL contribution
+
+  - GRPOTrainer._compute_loss already accepts advantages of shape
+    (answers, tokens), but nothing documents or tests it. Smallest first
+    contribution: a test and a docstring line. Related issue: #3811.
+  - Other related: #8571, #8524, #5974, #7402, #7404, #4759, PR #8096.
+  - Maintainers point people from rollout_func to AsyncRolloutLoop / AsyncGRPO.
+  - First-time contributors must open an issue and get it assigned before a PR.

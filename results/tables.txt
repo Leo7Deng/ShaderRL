@@ -1,0 +1,41 @@
+Step time breakdown, from: uv run python src/shaderrl/step_table.py
+Averages over all steps but the first. Rented machine: 2x RTX 4090, Xeon Gold 6330.
+Step times of seed, w1 and w3 runs mean nothing: several runs shared the machine.
+
+run                      gen+train  render   score    wait   total  reward renders skipped
+3b64_batched_vllm          15832ms 285.7ms 1484.8ms   0.0ms 17603ms   10.1%   522.6     0.0
+3b64_none_vllm             16457ms  55.3ms 194.0ms   0.0ms 16706ms    1.5%     0.0     0.0
+3b64_streamed              16063ms  54.9ms 186.4ms  11.1ms 16315ms    1.5%   515.5     0.0
+3b_batched_vllm            12033ms 167.7ms 713.6ms   0.0ms 12915ms    6.8%   259.4     0.0
+3b_none_vllm               11695ms  37.4ms 100.0ms   0.0ms 11833ms    1.2%     0.0     0.0
+3b_streamed                11907ms  36.0ms  80.0ms   1.9ms 12025ms    1.0%   260.1     0.0
+batched                     4162ms  99.4ms 102.3ms   0.0ms  4363ms    4.6%    23.4     0.0
+batched_credit              4957ms 122.3ms 165.7ms   0.0ms  5245ms    5.5%    23.3     0.0
+batched_vllm                1052ms  43.8ms 107.4ms   0.0ms  1203ms   12.6%    22.5     0.0
+big_batched_vllm            5938ms 479.5ms 2597.0ms   0.0ms  9014ms   34.1%   869.1     0.0
+big_none_vllm               5876ms  82.1ms 304.8ms   0.0ms  6263ms    6.2%     0.0     0.0
+big_single_vllm             5986ms 9712.6ms 27068.3ms   0.0ms 42767ms   86.0%   826.6     0.0
+big_streamed                5945ms  77.8ms 334.2ms 1389.7ms  7746ms   23.3%   862.6     4.1
+big_streamed_check       largest score difference: 0.007577
+both                     largest score difference: 0.000237
+none                        5013ms  30.5ms  73.2ms   0.0ms  5117ms    2.0%     0.0     0.0
+none_vllm                   1087ms  19.0ms  58.5ms   0.0ms  1164ms    6.7%     0.0     0.0
+seed1_none_vllm             1324ms  19.7ms  65.9ms   0.0ms  1409ms    6.1%     0.0     0.0
+seed1_streamed              2939ms  22.2ms 158.8ms  70.3ms  3191ms    7.9%    38.2     0.0
+seed1_streamed_credit       4400ms  23.9ms 235.2ms  96.8ms  4756ms    7.5%    38.7     0.0
+seed2_none_vllm             3020ms  34.1ms 326.1ms   0.0ms  3380ms   10.7%     0.0     0.0
+seed2_streamed              2061ms  23.1ms 141.4ms 100.1ms  2326ms   11.4%    38.2     0.0
+seed2_streamed_credit       4399ms  22.0ms 196.5ms 118.5ms  4736ms    7.1%    37.9     0.0
+seed3_none_vllm             2974ms  34.0ms 399.9ms   0.0ms  3408ms   12.7%     0.0     0.0
+seed3_streamed              2999ms  22.1ms 132.6ms  62.3ms  3216ms    6.7%    38.9     0.0
+seed3_streamed_credit       4418ms  21.0ms 239.9ms  83.2ms  4763ms    7.2%    39.0     0.0
+single                      5413ms 138.4ms 1422.5ms   0.0ms  6974ms   22.4%    23.5     0.0
+single_vllm                 1104ms 270.5ms 816.2ms   0.0ms  2191ms   49.6%    23.1     0.0
+streamed                    1101ms  17.2ms  59.1ms  46.9ms  1224ms   10.1%    22.4     0.0
+streamed_check           largest score difference: 0.000200
+w1_seed1_streamed_credit    1816ms  18.4ms  54.1ms  39.1ms  1927ms    5.8%    39.0     0.0
+w1_seed2_streamed_credit    2199ms  18.9ms  57.7ms  37.6ms  2313ms    4.9%    39.1     0.0
+w1_seed3_streamed_credit    1399ms  19.1ms  51.9ms  41.5ms  1511ms    7.4%    37.4     0.0
+w3_seed1_streamed_credit    1834ms  19.0ms  54.6ms  35.6ms  1943ms    5.6%    39.1     0.0
+w3_seed2_streamed_credit    2150ms  18.6ms  58.3ms  41.4ms  2268ms    5.2%    38.6     0.0
+w3_seed3_streamed_credit    1405ms  18.5ms  52.9ms  42.5ms  1519ms    7.5%    37.9     0.0

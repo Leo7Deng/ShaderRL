@@ -43,7 +43,7 @@ Deadline: Dec 6 (confirm this date)
 - [x] Request token ids and logprobs in the stream
 - [x] Intermediate render detector on arriving text
 - [x] Reward service: queue, batches, skip when behind
-- [ ] Check streamed rewards exactly match the after-generation ones
+- [x] Check streamed rewards match the after-generation ones (a few differ by up to 0.01, see results/notes.txt)
 - [x] Variant 4: streamed
 - [ ] Variant 3: overlapped with the next step (drop if short on time)
 
@@ -57,7 +57,7 @@ Deadline: Dec 6 (confirm this date)
 ## Rented runs (Dec 1 to 3)
 
 - [x] Price a two-GPU machine and check it against the budget
-- [ ] Four-way timing comparison
+- [x] Four-way timing comparison
 - [ ] Final-only versus intermediate render rewards at equal GPU-hours
 - [ ] Compile rate, similarity to target, pass@k on held-out images
 
@@ -70,4 +70,4 @@ Deadline: Dec 6 (confirm this date)
 ## Only if everything above is done
 
 - [ ] GLSL rendering and intermediate renders for shaders
-- [ ] Larger model for a final run
+- [x] Larger model for a final run (timing only, Qwen2.5-3B)
