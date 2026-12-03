@@ -3,7 +3,10 @@ import threading
 import time
 
 MAX_BATCH = 64  # most intermediate renders scored in one score_batch call
-MAX_WAITING = 128  # more than this waiting means we are behind and start skipping
+# More than this waiting means we are behind and start skipping. It has to be
+# well above the number of answers per step, because many answers finish a
+# shape at about the same moment.
+MAX_WAITING = 512
 
 jobs = queue.Queue()  # submit() puts intermediate renders in, the worker takes them out
 thread = None

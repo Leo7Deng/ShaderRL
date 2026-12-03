@@ -240,6 +240,9 @@ args = GRPOConfig(
     use_vllm=USE_VLLM,
     vllm_mode="server",
     vllm_server_port=PORT,
+    # the port for sending new weights to the server. Each run needs its own,
+    # or two runs on one machine collide
+    vllm_group_port=51216 + PORT - 8000,
     # TRL reweights answers by how differently the server and the trainer rate
     # them. The two disagree a little even with the same weights, and over a
     # long answer that adds up and drowns the learning signal, so it is off.
