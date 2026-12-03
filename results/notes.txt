@@ -11,6 +11,7 @@ Run names
   big_*                            paper scale: 8 prompts x 16 answers = 128 per step, 8 shapes, 512 tokens, 30 steps
                                    (big_single_vllm only 10 steps)
   3b_*                             3B model, 4 prompts x 8 answers = 32 per step, 8 shapes, 20 steps
+  g05b_<n>_*, g3b_<n>_*            the grid of section 1b: 0.5B and 3B model, n = 8 or 128 answers
   3b64_*                           3B model, 4 prompts x 16 answers = 64 per step, 8 shapes, 15 steps
   seed<i>_*                        learning runs, 8 answers, 5 shapes, 200 steps, seeds 1-3
   w1_seed<i>_*, w3_seed<i>_*       the same with credit weight 1 and 3 (SHADERRL_WEIGHT)
@@ -50,6 +51,33 @@ Run names
   At paper scale with the small model generation is only ~3.2 s and scoring
   860 renders takes ~4 s, so ~1.4 s is still waited for after generation.
   IR4RL reports the process reward at about half of each step.
+
+1b. The same comparison as a full grid, on a second rented machine
+    (2x RTX 4090, Xeon Gold 6338). Runs g05b_* and g3b_*. 8 shapes, 512 tokens.
+    Do not mix these times with the ones above, the machine is different.
+
+  total step time
+                         final-only  one at a time   batched   streamed
+    0.5B,   8 answers      1857 ms       4352 ms     1982 ms    1831 ms
+    0.5B, 128 answers      6273 ms      43278 ms     8674 ms    8126 ms
+    3B,     8 answers      8221 ms      10863 ms     7877 ms    7674 ms
+    3B,   128 answers     25620 ms      71195 ms    28840 ms   25423 ms
+
+  time for intermediate renders only (render + score + wait, minus final-only's)
+                         renders     one at a time   batched   streamed
+    0.5B,   8 answers        52         2437 ms       160 ms      39 ms
+    0.5B, 128 answers       880        36950 ms      2391 ms    1898 ms
+    3B,     8 answers        65         3029 ms       252 ms       4 ms
+    3B,   128 answers      1020        45320 ms      2798 ms     -21 ms
+
+  Steps per run: 60 (0.5B, 8), 30 (0.5B, 128), 25 (3B, 8), 12 (3B, 128);
+  one at a time at 128 answers only 10 and 5 steps.
+  Cells below final-only in the first table are noise: answer lengths differ
+  between runs, so generation + training moves by a few tenths of a second.
+  3B with 128 answers trains in two halves of 64 (SHADERRL_PARTS=2), since
+  128 do not fit in 48 GB. Generated and scored together.
+  0.5B with 128 answers, streamed: generation 3.0 s, wait 1.7 s, 24 of 881
+  renders skipped per step. 3B with 128: generation 11.5 s, wait 17 ms, none skipped.
 
 2. Are streamed scores the same as scores computed after generation?
 
