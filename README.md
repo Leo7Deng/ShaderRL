@@ -59,3 +59,49 @@ The full list is near the top of `train.py`.
 Each run writes one line per step to `results/train_<name>.jsonl`. Then:
 
     uv run python src/shaderrl/step_table.py
+
+## Reproducing the main results
+
+Tables 1 and 2 of the report come from the step time grid: two models, 8 or
+128 answers per step, and the four ways of scoring intermediate renders. The
+logs of every run are already in `results/` (`train_g05b_*` and `train_g3b_*`),
+so this prints the tables without rerunning anything:
+
+    uv run python src/shaderrl/step_table.py
+
+It prints every run in `results/`. The grid is the rows starting with `g05b_`
+and `g3b_`. More about the runs is in `results/notes.txt`.
+
+To rerun the grid you need 2x RTX 4090: the trainer on GPU 0, the vLLM server
+on GPU 1. The grid in the report ran on a machine with a Xeon Gold 6338 CPU.
+Start the server for the cell's model:
+
+    CUDA_VISIBLE_DEVICES=1 uv run trl vllm-serve --model Qwen/Qwen2.5-0.5B-Instruct --dtype float32
+    CUDA_VISIBLE_DEVICES=1 uv run trl vllm-serve --model Qwen/Qwen2.5-3B-Instruct --dtype float32
+
+Then run the four modes of the cell, with its settings from the table below:
+
+    CUDA_VISIBLE_DEVICES=0 uv run python src/shaderrl/train.py none vllm
+    CUDA_VISIBLE_DEVICES=0 uv run python src/shaderrl/train.py single vllm
+    CUDA_VISIBLE_DEVICES=0 uv run python src/shaderrl/train.py batched vllm
+    CUDA_VISIBLE_DEVICES=0 uv run python src/shaderrl/train.py streamed
+
+Every setting is an environment variable starting with `SHADERRL_`. All four
+cells use `SHADERRL_SHAPES=8` and `SHADERRL_TOKENS=512`.
+
+| Cell | `SHADERRL_NAME` | `SHADERRL_MODEL` | `SHADERRL_PROMPTS` | `SHADERRL_ANSWERS` | `SHADERRL_PARTS` | `SHADERRL_STEPS` |
+|---|---|---|---|---|---|---|
+| 0.5B, 8 answers | `g05b_8` | `Qwen/Qwen2.5-0.5B-Instruct` | 1 | 8 | 1 | 60 |
+| 0.5B, 128 answers | `g05b_128` | `Qwen/Qwen2.5-0.5B-Instruct` | 8 | 16 | 1 | 30 |
+| 3B, 8 answers | `g3b_8` | `Qwen/Qwen2.5-3B-Instruct` | 1 | 8 | 1 | 25 |
+| 3B, 128 answers | `g3b_128` | `Qwen/Qwen2.5-3B-Instruct` | 8 | 16 | 2 | 12 |
+
+`single` at 128 answers ran only 10 steps (0.5B) and 5 steps (3B). 3B with 128
+answers trains in two parts of 64, since 128 do not fit in 48 GB. For example:
+
+    SHADERRL_NAME=g3b_128 SHADERRL_MODEL=Qwen/Qwen2.5-3B-Instruct \
+    SHADERRL_PROMPTS=8 SHADERRL_ANSWERS=16 SHADERRL_PARTS=2 SHADERRL_STEPS=12 \
+    SHADERRL_SHAPES=8 SHADERRL_TOKENS=512 \
+    CUDA_VISIBLE_DEVICES=0 uv run python src/shaderrl/train.py streamed
+
+This writes `results/train_g3b_128_streamed.jsonl`, replacing the saved log.
